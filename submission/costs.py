@@ -1,22 +1,25 @@
-"""Cost script of the starter submission: finite differences with 4 KiB records (rules.md revision 6.4).
+"""Cost script (rules.md revision 6.4): half-storage finite differences, split full download, and their nominated
+direct sums at n = 10^13.
 
-Standard library only, exact integers, deterministic. It evaluates exactly the expressions of the cost theorem in
-proof.md (§5) and lists the native points of the submission. G_Q is a procedure-defined count (rules §3, §8): the
-gates of the query circuit that build_query constructs. small_case_test() evaluates that same circuit on every input
-at small parameters against a direct computation of what proof.md §4.3 says it computes.
+Standard library only, exact integers, deterministic.  It evaluates exactly the expressions of the cost theorems of
+proof.md and lists the native points and nominated direct sums of the submission.
 
-Parameters: m (number of variables), D (odd degree, 3 <= D <= m/2), k = w = 32768 copies.
-    r = (D - 1) / 2,  V(m, r) = sum_{s <= r} C(m, s)
-    n0 = w C(m, D)
-    per server (both identical):
-      S = w 2^m,  R = B = V(m, r),  U = w V(m, r),  GA = m,  GP = w Z(m, D),  Cq = m,  Ca = w V(m, r)
-    client:
-      GQ = Q(m, D)                                       (index unranking plus m XORs, §4.3; counted by build_query)
-      GR = sum_{s=2..r} C(m, s) + w (4 V(m, r) - 3) + 3 (w - 1)
-    errors: perfect correctness, perfect privacy.
+  Part A  the query circuit build_query(m, D') (colex unranking of a D'-subset plus m XORs) and its exhaustive
+          small-case test, reproduced verbatim from the challenge's starter submission (Apache-2.0), with only its
+          target parameter list (QPARAMS) and supplementary functional list (REGIME_CASES) set to this submission's
+          instances.  G_Q = Q(m, D') is a procedure-defined count.
+  Part B  split full download: theorem I of proof.md (closed forms; the reconstruction circuit
+          build_split_reconstruct is built only by its tests).
+  Part C  half-storage finite differences (FDH): theorem II of proof.md (closed forms; the reconstruction circuit
+          build_fdh_reconstruct used by the tests, and the layout, preprocessing, gate-count, mask and end-to-end
+          protocol tests).  Every FDH count is a closed form; the only procedure-defined count is G_Q (Part A).
+  Part D  native points, nominations, entrypoint.
 """
 from itertools import combinations
 from math import comb
+from functools import lru_cache
+import json
+import sys
 
 W = 32768
 
@@ -228,7 +231,7 @@ def build_unrank(c, s_wires, m, D, _trace_out=None, _branch_counts=None):
     shift set `pending_shifts[t*]` (with at most one active shift per path: Rule 3 is gated on
     `not pending_shifts.get(t)`, while Rule 4b at `(p, t, j)` is eligible iff every pending shift
     `j1 in pending_shifts[t]` satisfies either `j1 >= rem_w and j < j1` or `j1 == j and carries[j][1] == 1`),
-    satisfying the whole-range simulation invariant (I1)-(I3) of proof.md §4.3.
+    satisfying the whole-range simulation invariant (I1)-(I3) of proof.md Appendix A.
     """
     ZERO_L, ONE_L = (ZERO, 0), (ZERO, 1)
 
@@ -528,7 +531,7 @@ def build_unrank(c, s_wires, m, D, _trace_out=None, _branch_counts=None):
     return [w_id if neg == 0 else c.NOT(w_id) for w_id, neg in member_lits]
 
 def build_query(m, D):
-    """The query circuit of proof.md §4.3: inputs the rank s (b = ceil(log2 C(m, D)) wires, least significant first)
+    """The query circuit of proof.md Appendix A: inputs the rank s (b = ceil(log2 C(m, D)) wires, least significant first)
     and the mask z (m wires); outputs v = 1_S (m wires) and q2 = z XOR v (m wires).
     Returns (circuit, s wires, z wires, v outputs, q2 outputs)."""
     c = Circuit()
@@ -590,12 +593,12 @@ def colex_subsets(m, D):
 
 
 # Exhaustive small cases (every rank s in [0, C(m, D)) AND every mask z in {0, 1}^m is evaluated):
-# covers 100% of construction lines/branches of build_unrank used across all 31 listed points, including
+# (starter comment, adapted) these cover every rule-level branch of build_unrank fired by QPARAMS, including
 # multi-step Rule 4b ((14, 7)) and interval/block hull collapses ((15, 3)).
 SMALL_CASES = [(6, 3), (7, 3), (8, 3), (9, 3), (10, 3), (10, 5), (11, 3), (11, 5), (14, 7), (15, 3)]
 
-# Supplementary high-degree / launch-scale functional checks (not claimed for §8.5 branch coverage).
-REGIME_CASES = [(16, 5), (18, 9), (20, 7), (23, 5), (27, 11), (40, 17), (46, 13), (65, 29), (74, 25)]
+# Supplementary functional checks at this submission's query instances (not claimed for §8.5 branch coverage).
+REGIME_CASES = [(23, 11), (27, 13), (31, 15)]   # the query instances (m, D') used by this submission's listed points
 
 
 def _rep_bits(val, width, times):
@@ -612,7 +615,7 @@ def _rep_bits(val, width, times):
 
 
 def check_unrank_invariant(m, D):
-    """Mechanically verify the whole-range simulation invariant (I1)-(I3) of proof.md §4.3
+    """Mechanically verify the whole-range simulation invariant (I1)-(I3) of proof.md Appendix A
     on EVERY valid rank s in [0, C(m, D)) and EVERY step p = m - 1 .. 0 of build_unrank(m, D)."""
     cap = comb(m, D)
     c = Circuit()
@@ -675,10 +678,10 @@ def check_unrank_invariant(m, D):
 
 def branch_coverage_report(cases=SMALL_CASES, target_params=None):
     """Return a deterministic per-branch coverage report over the exhaustive `cases` alone vs `target_params`
-    (defaulting to `PARAMS`): for each branch in `build_unrank`, records which exhaustive cases fire it,
+    (defaulting to `QPARAMS`): for each branch in `build_unrank`, records which exhaustive cases fire it,
     total firings in `cases`, and total firings in `target_params`. Asserts 0 uncovered branches."""
     if target_params is None:
-        target_params = PARAMS
+        target_params = QPARAMS
     per_branch_exh = {}
     per_branch_cases = {}
     for m, D in cases:
@@ -698,7 +701,7 @@ def branch_coverage_report(cases=SMALL_CASES, target_params=None):
         for name, cnt in bc.items():
             per_branch_par[name] = per_branch_par.get(name, 0) + cnt
     missing = sorted(set(per_branch_par) - set(per_branch_exh))
-    assert not missing, ("uncovered_branches_in_PARAMS", missing)
+    assert not missing, ("uncovered_branches_in_QPARAMS", missing)
     rows = []
     for name in sorted(set(per_branch_exh) | set(per_branch_par)):
         rows.append({
@@ -710,26 +713,25 @@ def branch_coverage_report(cases=SMALL_CASES, target_params=None):
     return rows
 
 
-def small_case_test(cases=SMALL_CASES, regime_cases=None, verbose=False):
+def query_small_case_test(cases=SMALL_CASES, regime_cases=None, verbose=False):
     """Exhaustively verify every (m, D) in `cases`:
-      1. Mechanically checks the simulation invariant (I1)-(I3) of proof.md §4.3 on every rank s < C(m, D)
+      1. Mechanically checks the simulation invariant (I1)-(I3) of proof.md Appendix A on every rank s < C(m, D)
          and every step p = m - 1 .. 0 (covering (6, 3, 3) within the exhaustive sweep).
       2. Builds the exact counted query circuit `build_query(m, D)` and evaluates it exhaustively on EVERY
          valid input — every rank s < C(m, D) and every mask z in {0, 1}^m — via chunked bit-slicing,
          comparing v and q2 against 1_S and z XOR 1_S for the s-th D-subset S in colex order (enumerated
          directly by sorting and checked against s = sum_t C(c_t, t)).
       3. When `cases` is the default `SMALL_CASES`, verifies `branch_coverage_report()` (0 rule-level
-         tags in `PARAMS` missed by the exhaustive cases alone).
+         tags in `QPARAMS` missed by the exhaustive cases alone).
 
-    The 10 default `SMALL_CASES` exhaustively cover 100% of rule-level tags, source lines, and Python
-    bytecode instructions in `build_unrank`/`build_query` used across all listed points (no branch
-    coverage is claimed from `REGIME_CASES`).
+    The 10 default `SMALL_CASES` fire every rule-level tag of `build_unrank` that the query instances
+    `QPARAMS` fire (asserted by `branch_coverage_report`; no branch coverage is claimed from `REGIME_CASES`).
     When `cases` is the default `SMALL_CASES` (or `regime_cases` is supplied explicitly), also runs
-    supplementary functional checks on `REGIME_CASES` (205 to 239 deduplicated deterministic (s, z)
-    inputs per case, 143,832 output-wire checks total).
+    supplementary functional checks on `REGIME_CASES` (up to 256 deduplicated deterministic (s, z)
+    inputs per case).
     Returns the total number of (input, output wire) pairs checked; raises AssertionError on any mismatch."""
     if cases is SMALL_CASES:
-        cov_rows = branch_coverage_report(cases, PARAMS)
+        cov_rows = branch_coverage_report(cases, QPARAMS)
         if verbose:
             for r in cov_rows:
                 first_cases = ", ".join(f"{p}:{n}" for p, n in r["exhaustive_cases"][:4])
@@ -805,71 +807,819 @@ def small_case_test(cases=SMALL_CASES, regime_cases=None, verbose=False):
             assert got_q2 == (zv ^ got_v), ("q2", m, D, sv, zv)
             checked += 2 * m
     return checked
+# ----------------------------------------------------------------------------- circuit builder
+class SACircuit:
+    """Same conventions as checkers/reference_circuits.py: a gate is ("g", table, a, b), table bit (2x + y) is
+    f(x, y); constants fold, single-argument tables reduce to wires, identical gates merge.  Negations are carried
+    as literal polarities by the callers and absorbed into truth tables, so this circuit never contains a NOT."""
 
-# ----------------------------------------------------------------------------- the cost theorem (§5)
-def point(m, D, w=W):
-    if D % 2 == 0 or D < 3 or 2 * D > m:
-        raise ValueError("needs odd D with 3 <= D <= m/2")
-    r = (D - 1) // 2
-    v = V(m, r)
-    server = dict(S=w * 2 ** m, R=v, B=v, U=w * v, GA=m, GP=w * Z(m, D), Cq=m, Ca=w * v)
-    GR = sum(comb(m, s) for s in range(2, r + 1)) + w * (4 * v - 3) + 3 * (w - 1)
-    return dict(family="finite-differences", variant="fd-table-4KiB", params=dict(m=m, D=D, k=w),
-                source_stated=True, n0=w * comb(m, D), servers=[dict(server), dict(server)],
-                GQ=Q(m, D), GR=GR, kc="perfect", kp="perfect")
+    def __init__(self):
+        self.nodes = []
+        self.memo = {}
+        self.inputs = []
+
+    def input(self):
+        self.nodes.append(("in",))
+        self.inputs.append(len(self.nodes) - 1)
+        return len(self.nodes) - 1
+
+    def gate(self, table, a, b):
+        assert a >= 0 and b >= 0 and a != b, "builder never feeds constants or equal wires"
+        if a > b:
+            a, b = b, a
+            table = sum(((table >> (2 * y + x)) & 1) << (2 * x + y) for x in (0, 1) for y in (0, 1))
+        assert table not in (0, 15, 0b1100, 0b0011, 0b1010, 0b0101), "degenerate table"
+        key = ("g", table, a, b)
+        if key not in self.memo:
+            self.nodes.append(key)
+            self.memo[key] = len(self.nodes) - 1
+        return self.memo[key]
+
+    def size(self, outputs):
+        seen, stack = set(), [o for o in outputs if o >= 0]
+        while stack:
+            v = stack.pop()
+            if v in seen:
+                continue
+            seen.add(v)
+            nd = self.nodes[v]
+            if nd[0] == "g":
+                stack += [u for u in nd[2:] if u >= 0]
+        return sum(1 for v in seen if self.nodes[v][0] == "g")
 
 
-# The native points this submission declares: for each grid size n = 10^9..10^24, the instance whose padded or
-# copied form has the fewest server work W within S <= 16 n, and the one with the fewest W within the storage cap
-# (31 distinct instances).
-PARAMS = [(16, 5), (20, 7), (23, 5), (23, 9), (27, 11), (29, 5), (29, 7), (32, 13), (33, 9), (35, 15), (36, 9),
-          (36, 15), (40, 17), (41, 11), (41, 17), (43, 13), (45, 19), (46, 13), (51, 15), (52, 23), (53, 17),
-          (53, 23), (56, 17), (56, 25), (60, 19), (61, 27), (64, 21), (65, 29), (66, 21), (70, 23), (74, 25)]
+def sa_lit_and(c, la, lb):
+    """AND of two literals (wire, neg): one gate whose table absorbs both polarities."""
+    (a, na), (b, nb) = la, lb
+    table = 0
+    for x in (0, 1):
+        for y in (0, 1):
+            if (x ^ na) & (y ^ nb):
+                table |= 1 << (2 * x + y)
+    return (c.gate(table, a, b), 0)
 
 
-def native_points(grid_sizes=None, cap=None, w=W):
-    return [point(m, D, w) for m, D in PARAMS]
-# --- Yukon llm-verifier Docker initial_runs entrypoint (stdin JSON -> stdout JSON) ---
+def sa_AND(c, a, b):
+    return c.gate(0b1000, a, b)
+
+
+def sa_OR(c, a, b):
+    return c.gate(0b1110, a, b)
+
+
+def sa_XOR(c, a, b):
+    return c.gate(0b0110, a, b)
+
+
+def sa_MUX(c, s, a, b):
+    """s ? b : a  =  a XOR (s AND (a XOR b)): 3 gates."""
+    return sa_XOR(c, a, sa_AND(c, s, sa_XOR(c, a, b)))
+
+
+# ----------------------------------------------------------------------------- closed forms
+@lru_cache(maxsize=None)
+def sa_dec(b):
+    """Gates of decoder(b): one-hot of b index bits (b = 1: two literals, no gate)."""
+    if b <= 1:
+        return 0
+    return (1 << b) + sa_dec((b + 1) // 2) + sa_dec(b // 2)
+
+
+def sa_geometry(n0, b):
+    if not (n0 >= 3 and b >= 1 and (1 << b) < n0):
+        raise ValueError("needs n0 >= 3, b >= 1, 2^b < n0")
+    G = 1 << b
+    K = -(-n0 // G)
+    r = n0 - (K - 1) * G
+    return G, K, r
+
+
+def split_GR(n0, b):
+    G, K, r = sa_geometry(n0, b)
+    return sa_dec(b) + (K - 1) * (2 * G - 1) + (2 * r - 1 if r >= 2 else 0) + 3 * (K - 1)
+
+
+def sa_index_width(n0):
+    return max(1, (n0 - 1).bit_length())
+
+
+# ----------------------------------------------------------------------------- the reconstruction circuit
+def sa_decoder(c, bits):
+    """One-hot literals e_k = [bits == k], k in [0, 2^len(bits)), bits LSB first.
+    len 1: literals (bit, neg=1) and (bit, neg=0).  len >= 2: split into the low ceil(len/2) bits and the
+    high floor(len/2) bits, decode both recursively, and AND every pair (one gate each, polarities absorbed)."""
+    if len(bits) == 1:
+        return [(bits[0], 1), (bits[0], 0)]
+    h = (len(bits) + 1) // 2
+    lo = sa_decoder(c, bits[:h])
+    hi = sa_decoder(c, bits[h:])
+    return [sa_lit_and(c, lo[k & ((1 << h) - 1)], hi[k >> h]) for k in range(1 << len(bits))]
+
+
+def sa_mux_tree(c, items, sel):
+    """Tree of 2-way multiplexers over `items` (wires) by the binary index `sel` (LSB first), pairing (2a, 2a+1)
+    at each level and passing an odd last item up unchanged (same shape as reference build_mux_tree)."""
+    level = 0
+    while len(items) > 1:
+        nxt = [sa_MUX(c, sel[level], items[a], items[a + 1]) for a in range(0, len(items) - 1, 2)]
+        if len(items) % 2:
+            nxt.append(items[-1])
+        items, level = nxt, level + 1
+    return items[0]
+
+
+def build_split_reconstruct(n0, b):
+    """Client reconstruction circuit.  Inputs: index i (sa_index_width(n0) wires, LSB first), answer a1 (h1 wires) and
+    answer a2 (h2 wires); x = a1 || a2.  Output: x_i.  Returns (circuit, idx_wires, data_wires, output)."""
+    G, K, r = sa_geometry(n0, b)
+    c = SACircuit()
+    ell = sa_index_width(n0)
+    idx = [c.input() for _ in range(ell)]
+    data = [c.input() for _ in range(n0)]          # a1 followed by a2: data[t] = x_t
+    e = sa_decoder(c, idx[:b])                        # e_k = [i mod 2^b == k]
+    y = []
+    for g in range(K):
+        size_g = G if g < K - 1 else r
+        if size_g == 1:                            # last group of one bit: selected only when i mod 2^b == 0
+            y.append(data[g * G])
+            continue
+        terms = [sa_lit_and(c, e[k], (data[g * G + k], 0))[0] for k in range(size_g)]
+        acc = terms[0]
+        for t in terms[1:]:
+            acc = sa_OR(c, acc, t)
+        y.append(acc)
+    out = sa_mux_tree(c, y, idx[b:])                  # select y_{floor(i / 2^b)}
+    return c, idx, data, out
+
+
+# ----------------------------------------------------------------------------- small-case test (rules section 8.5)
+def _sa_eval_sliced(c, values, out, mask):
+    val = dict(values)
+    for v, nd in enumerate(c.nodes):
+        if nd[0] == "g":
+            t, a, b = nd[1], val[nd[2]], val[nd[3]]
+            r = 0
+            if t & 1: r |= ~a & ~b
+            if t & 2: r |= ~a & b
+            if t & 4: r |= a & ~b
+            if t & 8: r |= a & b
+            val[v] = r & mask
+    return val[out]
+
+
+def _sa_eval_node(nd, val, mask):
+    t, a, b = nd[1], val[nd[2]], val[nd[3]]
+    r = 0
+    if t & 1: r |= ~a & ~b
+    if t & 2: r |= ~a & b
+    if t & 4: r |= a & ~b
+    if t & 8: r |= a & b
+    return r & mask
+
+
+def split_check_exhaustive(n0, b):
+    """Every index i < n0 and every database x in {0,1}^n0 (bit-sliced over all 2^n0 databases)."""
+    c, idx, data, out = build_split_reconstruct(n0, b)
+    assert c.size([out]) == split_GR(n0, b), ("size", n0, b, c.size([out]), split_GR(n0, b))
+    nx = 1 << n0
+    mask = (1 << nx) - 1
+    # column for data bit t: bit X of the column is bit t of database X
+    cols = []
+    for t in range(n0):
+        blk = ((1 << (1 << t)) - 1) << (1 << t)     # pattern of period 2^(t+1): ones in the upper half
+        col, period = 0, 1 << (t + 1)
+        for start in range(0, nx, period):
+            col |= blk << start
+        cols.append(col & mask)
+    checked = 0
+    for i in range(n0):
+        values = {w_: (mask if (i >> p) & 1 else 0) for p, w_ in enumerate(idx)}
+        values.update({w_: cols[t] for t, w_ in enumerate(data)})
+        assert _sa_eval_sliced(c, values, out, mask) == cols[i], ("value", n0, b, i)
+        checked += nx
+    return checked
+
+
+def split_check_random(n0, b, trials, seed):
+    """Larger cases: the built circuit's size equals the closed form, and on every index i < n0 it outputs x_i for
+    `trials` pseudo-random databases evaluated in parallel (plus the all-zero and all-one databases)."""
+    c, idx, data, out = build_split_reconstruct(n0, b)
+    assert c.size([out]) == split_GR(n0, b), ("size", n0, b)
+    h = seed
+    lanes = trials + 2
+    mask = (1 << lanes) - 1
+    cols = []
+    for t in range(n0):
+        h = (h * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+        rnd = 0
+        for _ in range((trials + 63) // 64):
+            h = (h * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+            rnd = (rnd << 64) | (h ^ (h >> 29))
+        cols.append(((rnd & ((1 << trials) - 1)) << 2) | 0b10)   # lane 0: all-zero db, lane 1: all-one db
+    checked = 0
+    for i in range(n0):
+        values = {w_: (mask if (i >> p) & 1 else 0) for p, w_ in enumerate(idx)}
+        values.update({w_: cols[t] for t, w_ in enumerate(data)})
+        assert _sa_eval_sliced(c, values, out, mask) == cols[i], ("value", n0, b, i)
+        checked += lanes
+    return checked
+
+
+SPLIT_EXHAUSTIVE = [(n0, b) for n0 in range(3, 15) for b in range(1, 5) if (1 << b) < n0]
+SPLIT_RANDOM = [(n0, b) for n0 in (33, 64, 65, 97, 130, 257, 300, 513, 1000, 1025) for b in (1, 2, 3, 4, 5, 6)
+                if (1 << b) < n0]
+
+
+def split_small_case_test():
+    checked = 0
+    for n0, b in SPLIT_EXHAUSTIVE:
+        checked += split_check_exhaustive(n0, b)
+    for n0, b in SPLIT_RANDOM:
+        checked += split_check_random(n0, b, 64, n0 * 1000 + b)
+    # closed form of dec(b) against the built decoder for every b <= 16.  This covers every b of the tests and
+    # every sub-decoder width reached by the recursion of the listed point's b = 22 (22 -> 11, 11 -> 6 + 5,
+    # 6 -> 3 + 3, 5 -> 3 + 2, 3 -> 2 + 1, 2 -> 1 + 1); the top level of decoder(22) is the same code path
+    # (2^22 AND gates on pairs of 11-bit one-hot outputs), not built here to stay within the 512 MB sandbox.
+    for b in range(1, 17):
+        c = SACircuit()
+        bits = [c.input() for _ in range(b)]
+        e = sa_decoder(c, bits)
+        assert c.size([u for u, _ in e]) == sa_dec(b), ("dec", b)
+        if b <= 12:                                 # every input value v < 2^b, one lane per value
+            lanes = 1 << b
+            mask = (1 << lanes) - 1
+            vals = {bits[p]: sum(1 << v for v in range(lanes) if (v >> p) & 1) for p in range(b)}
+            full = dict(vals)
+            for v_, nd in enumerate(c.nodes):
+                if nd[0] == "g":
+                    full[v_] = _sa_eval_node(nd, full, mask)
+            for k, (u, ng) in enumerate(e):
+                got = full[u] ^ (mask if ng else 0)
+                assert got == 1 << k, ("dec value", b, k)
+    # listed points: same closed form, and per-server values as stated in proof.md
+    for p in native_points():
+        if p["family"] != "split-download":
+            continue
+        n0, b = p["params"]["n0"], p["params"]["b"]
+        assert p["GR"] == split_GR(n0, b)
+        assert sum(s["S"] for s in p["servers"]) == n0
+    return checked
+
+
+
+# =====================================================================================================================
+# Part C. Half-storage finite differences (FDH), proof.md Part II.
+#   m = 3 (mod 4), m >= 7;  D = tau = (m + 1)/2 (even);  D' = m - D = (m - 1)/2 (odd);  r1 = D/2 - 1, r2 = D/2.
+# =====================================================================================================================
+
+def fdh_params(m):
+    if m < 7 or m % 4 != 3:
+        raise ValueError("FDH needs m = 3 (mod 4), m >= 7")
+    D = (m + 1) // 2
+    return D, m - D, D // 2 - 1, D // 2
+
+
+def psi(y, m):
+    """Address of the point y (bit p of the integer y is y_p): psi(y)_p = y_p XOR NOT y_{m-1}, p < m - 1."""
+    low = y & ((1 << (m - 1)) - 1)
+    return low if (y >> (m - 1)) & 1 else low ^ ((1 << (m - 1)) - 1)
+
+
+def ball(m, r):
+    """The sets E of [m] with |E| <= r as sorted tuples, in the fixed order: by size, then lexicographically."""
+    out = []
+    for s in range(r + 1):
+        out.extend(combinations(range(m), s))
+    return out
+
+
+class LCircuit:
+    """Literal-based builder for the FDH reconstruction circuit.  A literal is (wire, neg); the constants are
+    LZERO = (-1, 0) and LONE = (-1, 1).  A gate is ("g", table, a, b) with table bit (2x + y) = f(x, y) on the
+    *wire* values; literal polarities are absorbed into the table.  Constants fold, tables that depend on one
+    argument reduce to a literal, equal or complementary arguments reduce, identical gates merge.  The circuit
+    never contains a NOT node."""
+
+    def __init__(self):
+        self.nodes = []
+        self.memo = {}
+        self.inputs = []
+
+    def input(self):
+        self.nodes.append(("in",))
+        self.inputs.append(len(self.nodes) - 1)
+        return (len(self.nodes) - 1, 0)
+
+    def gate(self, table, la, lb):
+        f = lambda x, y: (table >> (2 * x + y)) & 1
+        (a, na), (b, nb) = la, lb
+        if a < 0 and b < 0:
+            return LONE if f(na, nb) else LZERO
+        if a < 0 or b < 0:                              # one constant argument
+            if a < 0:
+                g0, g1 = f(na, 0 ^ nb), f(na, 1 ^ nb); wv = b
+            else:
+                g0, g1 = f(0 ^ na, nb), f(1 ^ na, nb); wv = a
+            if g0 == g1:
+                return LONE if g0 else LZERO
+            return (wv, 0) if (g0, g1) == (0, 1) else (wv, 1)
+        if a == b:                                      # same wire, possibly complementary literals
+            g0, g1 = f(0 ^ na, 0 ^ nb), f(1 ^ na, 1 ^ nb)
+            if g0 == g1:
+                return LONE if g0 else LZERO
+            return (a, 0) if (g0, g1) == (0, 1) else (a, 1)
+        t = 0                                           # absorb the polarities
+        for x in (0, 1):
+            for y in (0, 1):
+                if f(x ^ na, y ^ nb):
+                    t |= 1 << (2 * x + y)
+        if a > b:
+            a, b = b, a
+            t = sum(((t >> (2 * y + x)) & 1) << (2 * x + y) for x in (0, 1) for y in (0, 1))
+        if t in (0, 15):
+            return LONE if t else LZERO
+        if t in (0b1100, 0b0011):
+            return (a, 0 if t == 0b1100 else 1)
+        if t in (0b1010, 0b0101):
+            return (b, 0 if t == 0b1010 else 1)
+        key = ("g", t, a, b)
+        if key not in self.memo:
+            self.nodes.append(key)
+            self.memo[key] = len(self.nodes) - 1
+        return (self.memo[key], 0)
+
+    def AND(self, a, b): return self.gate(0b1000, a, b)
+    def OR(self, a, b): return self.gate(0b1110, a, b)
+    def XOR(self, a, b): return self.gate(0b0110, a, b)
+
+    def MUX(self, s, a, b):
+        return self.XOR(a, self.AND(s, self.XOR(a, b)))
+
+    def size(self, outputs):
+        seen, stack = set(), [o for o, _ in outputs if o >= 0]
+        while stack:
+            v = stack.pop()
+            if v in seen:
+                continue
+            seen.add(v)
+            nd = self.nodes[v]
+            if nd[0] == "g":
+                stack += [u for u in nd[2:] if u >= 0]
+        return sum(1 for v in seen if self.nodes[v][0] == "g")
+
+    def eval_sliced(self, values, mask):
+        """values: {input wire: bit-sliced int} (inputs not given are 0).  Returns literal -> bit-sliced value."""
+        val = {i: 0 for i in self.inputs}
+        val.update(values)
+        for v, nd in enumerate(self.nodes):
+            if nd[0] == "g":
+                val[v] = _slice(nd[1], val[nd[2]], val[nd[3]], mask)
+        def get(l):
+            wv, ng = l
+            if wv < 0:
+                return mask if ng else 0
+            return val[wv] ^ (mask if ng else 0)
+        return get
+
+
+LZERO, LONE = (-1, 0), (-1, 1)
+
+
+def lneg(l):
+    return (l[0], l[1] ^ 1)
+
+
+def build_therm(c, u, klo, khi):
+    """Thermometer [sum_p u_p >= k] for k in [klo, khi] (u: list of m literals), by the prefix recursion
+    T_{t+1,k} = T_{t,k} OR (T_{t,k-1} AND u_t) with T_{t,k} = 1 for k <= 0 and 0 for k > t, computing at prefix
+    length t only the k with max(1, klo - (m - t)) <= k <= min(khi, t)."""
+    m = len(u)
+    T = {}
+
+    def get(Tt, t, k):
+        if k <= 0:
+            return LONE
+        if k > t:
+            return LZERO
+        return Tt[k]
+
+    for t in range(m):
+        nt = {}
+        for k in range(max(1, klo - (m - t - 1)), min(khi, t + 1) + 1):
+            nt[k] = c.OR(get(T, t, k), c.AND(get(T, t, k - 1), u[t]))
+        T = nt
+    return {k: T[k] for k in range(klo, khi + 1)}
+
+
+def therm_closed(m, klo, khi):
+    """Closed form of the gate count of build_therm (proof.md II.4.4, Lemma II.5): the cells (t, k), 1 <= t <= m,
+    max(1, klo - (m - t)) <= k <= min(khi, t), cost 0 if t = 1, 1 if t >= 2 and k in {1, t}, and 2 otherwise."""
+    tot = 0
+    for t in range(2, m + 1):
+        for k in range(max(1, klo - (m - t)), min(khi, t) + 1):
+            tot += 1 if (k == 1 or k == t) else 2
+    return tot
+
+
+def therm_count(m, klo, khi):
+    """Test helper: build build_therm on m generic input literals and count its gates (compared with
+    therm_closed by the small-case test)."""
+    c = LCircuit()
+    u = [c.input() for _ in range(m)]
+    th = build_therm(c, u, klo, khi)
+    return c.size(list(th.values()))
+
+
+def tree_count(m, r):
+    """Gates of the window tree of one server (proof.md II.4.4 step 3), closed form: every node E != {} with
+    |E| = e and max E = l has window radius rho = min(r - e, m - 1 - l) and 2 (2 rho + 1) gates."""
+    tot = 0
+    for e in range(1, r + 1):
+        for l in range(e - 1, m):
+            tot += comb(l, e - 1) * 2 * (2 * min(r - e, m - 1 - l) + 1)
+    return tot
+
+
+def build_fdh_reconstruct(m, w):
+    """The FDH reconstruction circuit (proof.md II.4.4) for block width w (a power of two).
+    Inputs: v' (m), z (m), q2 (m), copy index c (log2 w), answer 1 (|ball(m, r1)| blocks of w), answer 2
+    (|ball(m, r2)| blocks of w).  Output: one literal.  Returns (circuit, dict of input literals, output literal,
+    dict of masks per server)."""
+    D, Dp, r1, r2 = fdh_params(m)
+    tau = D
+    c = LCircuit()
+    vp = [c.input() for _ in range(m)]
+    z = [c.input() for _ in range(m)]
+    q2 = [c.input() for _ in range(m)]
+    cw = [c.input() for _ in range((w - 1).bit_length())]
+    balls = (ball(m, r1), ball(m, r2))
+    ans = [[[c.input() for _ in range(w)] for _E in balls[j]] for j in (0, 1)]
+    pi = {(): LONE}
+    for E in balls[1][1:]:
+        lit = lneg(vp[E[-1]])                           # [E[-1] in S] = NOT v'_{E[-1]}
+        pi[E] = lit if len(E) == 1 else c.AND(pi[E[:-1]], lit)
+    masks = []
+    for j, r in ((0, r1), (1, r2)):
+        u = [lneg(z[p]) for p in range(m)] if j == 0 else [q2[p] for p in range(m)]
+        g = {(): build_therm(c, u, tau - r, tau + r)}
+        for E in balls[j][1:]:
+            P, p = E[:-1], E[-1]
+            rho = min(r - len(E), m - 1 - p)
+            nu = lneg(u[p])
+            g[E] = {k: c.OR(c.AND(nu, g[P][k - 1]), g[P][k + 1]) for k in range(tau - rho, tau + rho + 1)}
+        mk = {}
+        for E in balls[j]:
+            mk[E] = g[E][tau] if E == () else c.AND(pi[E], g[E][tau])
+        masks.append(mk)
+    acc = [None] * w
+    for j in (0, 1):
+        for idx, E in enumerate(balls[j]):
+            for bpos in range(w):
+                t = c.AND(masks[j][E], ans[j][idx][bpos])
+                acc[bpos] = t if acc[bpos] is None else c.XOR(acc[bpos], t)
+    items, level = acc, 0
+    while len(items) > 1:
+        nxt = [c.MUX(cw[level], items[a], items[a + 1]) for a in range(0, len(items) - 1, 2)]
+        if len(items) % 2:
+            nxt.append(items[-1])
+        items, level = nxt, level + 1
+    inputs = dict(vp=vp, z=z, q2=q2, cw=cw, ans=ans)
+    return c, inputs, items[0], masks
+
+
+def fdh_GR(m, w=W):
+    """Closed form of the reconstruction gate count (proof.md II.4.4)."""
+    D, Dp, r1, r2 = fdh_params(m)
+    tau = D
+    tot = sum(comb(m, s) for s in range(2, r2 + 1))                     # predicates pi_E, |E| >= 2
+    for r in (r1, r2):
+        tot += therm_closed(m, tau - r, tau + r) + tree_count(m, r) + (V(m, r) - 1)
+    V1, V2 = V(m, r1), V(m, r2)
+    return tot + w * (V1 + V2) + w * (V1 + V2 - 1) + 3 * (w - 1)
+
+
+def fdh_point(m, w=W):
+    D, Dp, r1, r2 = fdh_params(m)
+    servers = []
+    for r in (r1, r2):
+        R = V(m, r)
+        servers.append(dict(S=w * 2 ** (m - 1), R=R, B=R, U=w * R, GA=2 * (m - 1), GP=w * Z(m, D),
+                            Cq=m, Ca=w * R))
+    return dict(family="fd-half", variant="fdh-psi-4KiB", params=dict(m=m, D=D, Dp=Dp, r1=r1, r2=r2, k=w),
+                n0=w * comb(m, D), servers=servers, GQ=Q(m, Dp), GR=fdh_GR(m, w), kc="perfect", kp="perfect")
+
+
+# ------------------------------------------------------------------------- FDH small-case tests
+def fdh_f_table(m, D, coeffs):
+    """f(y) for every y in {0,1}^m from the coefficients {T (bitmask, |T| = D): w-bit int} (direct definition)."""
+    tab = [0] * (1 << m)
+    for y in range(1 << m):
+        acc = 0
+        for T, a in coeffs.items():
+            if T & y == T:
+                acc ^= a
+        tab[y] = acc
+    return tab
+
+
+def fdh_check_layout(m):
+    """psi is a bijection from H = {|y| >= tau} onto {0,1}^(m-1); psi(y) = psi(~y); the server's address literals
+    (t_p = q_p XOR q_{m-1}; bit p of read E is NOT t_p if [p in E] = [m-1 in E], else t_p) equal psi(q XOR 1_E);
+    the reads of one server have distinct addresses for every q."""
+    D, Dp, r1, r2 = fdh_params(m)
+    full = (1 << m) - 1
+    H = [y for y in range(1 << m) if bin(y).count("1") >= D]
+    assert sorted(psi(y, m) for y in H) == list(range(1 << (m - 1))), ("psi bijection", m)
+    for y in range(1 << m):
+        assert psi(y, m) == psi(y ^ full, m)
+    for r in (r1, r2):
+        B = ball(m, r)
+        for q in range(1 << m):
+            addrs = []
+            for E in B:
+                e = sum(1 << p for p in E)
+                bits = 0
+                for p in range(m - 1):
+                    tp = ((q >> p) ^ (q >> (m - 1))) & 1
+                    same = ((e >> p) & 1) == ((e >> (m - 1)) & 1)
+                    bits |= ((tp ^ 1) if same else tp) << p
+                assert bits == psi(q ^ e, m), ("addr", m, q, E)
+                addrs.append(bits)
+            assert len(set(addrs)) == len(addrs), ("dup read", m, q)
+    return len(H)
+
+
+def fdh_check_preprocess(m, trials=3, seed=1):
+    """Build the subset zeta transform from the degree-D layer (proof.md II.4.1) with constant folding and
+    merging, check that it has exactly Z(m, D) gates feeding the stored values f(y), y in H, and that it computes
+    f on random coefficient vectors."""
+    D = (m + 1) // 2
+    c = LCircuit()
+    Ts = [T for T in range(1 << m) if bin(T).count("1") == D]
+    F = [LZERO] * (1 << m)
+    inw = {}
+    for T in Ts:
+        F[T] = c.input()
+        inw[T] = F[T][0]
+    for p in range(m):
+        for y in range(1 << m):
+            if (y >> p) & 1:
+                F[y] = c.XOR(F[y], F[y ^ (1 << p)])
+    outs = [F[y] for y in range(1 << m) if bin(y).count("1") >= D]
+    assert c.size(outs) == Z(m, D), ("Z", m, c.size(outs), Z(m, D))
+    assert all(F[y] == LZERO for y in range(1 << m) if bin(y).count("1") < D)
+    h = seed
+    lanes = 64
+    mask = (1 << lanes) - 1
+    vals, coeffs = {}, {}
+    for T in Ts:
+        h = (h * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+        vals[inw[T]] = h & mask
+        coeffs[T] = h & mask
+    get = c.eval_sliced(vals, mask)
+    tab = fdh_f_table(m, D, coeffs)
+    for y in range(1 << m):
+        if bin(y).count("1") >= D:
+            assert get(F[y]) == tab[y], ("zeta value", m, y)
+    return c.size(outs)
+
+
+def fdh_f_table_fast(m, D, coeffs):
+    """Same table by the subset zeta transform on integers (test helper for larger m)."""
+    tab = [0] * (1 << m)
+    for T, a in coeffs.items():
+        tab[T] = a
+    for p in range(m):
+        bit = 1 << p
+        for y in range(1 << m):
+            if y & bit:
+                tab[y] ^= tab[y ^ bit]
+    return tab
+
+
+def _cols_for(values_list, m):
+    """Bit-sliced columns: values_list[lane] is an m-bit integer; returns m ints (bit lane of column p = bit p)."""
+    cols = [0] * m
+    for lane, v in enumerate(values_list):
+        for p in range(m):
+            if (v >> p) & 1:
+                cols[p] |= 1 << lane
+    return cols
+
+
+def fdh_check_masks(m):
+    """Exhaustive over every rank s < C(m, D') and every mask z: the circuit's masks equal
+    pi'_E = [E subset S] * [point in H] for both servers (point = ~z XOR 1_E for server 1, q2 XOR 1_E for server 2)."""
+    D, Dp, r1, r2 = fdh_params(m)
+    c, inp, out, masks = build_fdh_reconstruct(m, 1)
+    subsets = colex_subsets(m, Dp)
+    lanes = 1 << m
+    mask = (1 << lanes) - 1
+    zc = _cols_for(list(range(lanes)), m)
+    full = (1 << m) - 1
+    checked = 0
+    for s, Sp in enumerate(subsets):
+        vbits = sum(1 << p for p in Sp)
+        S = full ^ vbits
+        vals = {}
+        for p in range(m):
+            vals[inp["vp"][p][0]] = mask if (vbits >> p) & 1 else 0
+            vals[inp["z"][p][0]] = zc[p]
+            vals[inp["q2"][p][0]] = zc[p] ^ (mask if (vbits >> p) & 1 else 0)
+        get = c.eval_sliced(vals, mask)
+        for j in (0, 1):
+            for E, lit in masks[j].items():
+                e = sum(1 << p for p in E)
+                got = get(lit)
+                want = 0
+                if e & S == e:
+                    for zz in range(lanes):
+                        base = (zz ^ full) if j == 0 else (zz ^ vbits)
+                        if bin(base ^ e).count("1") >= D:
+                            want |= 1 << zz
+                assert got == want, ("mask", m, s, j, E)
+                checked += lanes
+    return checked
+
+
+def fdh_check_end_to_end(m, w, samples=None, seed=7):
+    """Simulate the whole protocol for block width w: preprocessing (stored blocks at psi(y), y in H), the query
+    circuit build_query(m, D') of Part A (q1 = z, q2 = z XOR v'), both servers' reads at psi(q_j XOR 1_E), and the
+    reconstruction circuit; check the output against x_i on 64 random databases (bit-sliced), for every
+    (s, z, c) or for `samples` pseudo-random ones."""
+    D, Dp, r1, r2 = fdh_params(m)
+    full = (1 << m) - 1
+    lanes = 64
+    lm = (1 << lanes) - 1
+    h = seed
+    Ts = [T for T in range(1 << m) if bin(T).count("1") == D]
+    subsets = colex_subsets(m, Dp)
+    # database: for each copy c < w and each D-set T, a 64-lane value (one random database per lane)
+    coeff = {}
+    for T in Ts:
+        for cc in range(w):
+            h = (h * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+            coeff[(T, cc)] = h & lm
+    ftab = {}
+    for cc in range(w):
+        tab = (fdh_f_table if m <= 11 else fdh_f_table_fast)(m, D, {T: coeff[(T, cc)] for T in Ts})
+        ftab[cc] = tab
+    stored = {}
+    for y in range(1 << m):
+        if bin(y).count("1") >= D:
+            stored[psi(y, m)] = [ftab[cc][y] for cc in range(w)]
+    assert len(stored) == 1 << (m - 1)
+    qc, qs, qz, qv, qq2 = build_query(m, Dp)
+    rc, inp, out, _ = build_fdh_reconstruct(m, w)
+    balls = (ball(m, r1), ball(m, r2))
+    if samples is None:
+        cases = [(s, zz, cc) for s in range(len(subsets)) for zz in range(1 << m) for cc in range(w)]
+    else:
+        cases = []
+        for _ in range(samples):
+            h = (h * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+            cases.append(((h >> 3) % len(subsets), (h >> 23) & full, (h >> 50) % w))
+    for s, zz, cc in cases:
+        # query circuit (Part A), evaluated on one input
+        vals = [(s >> bi) & 1 for bi in range(len(qs))] + [(zz >> p) & 1 for p in range(m)]
+        res = qc.evaluate(vals, qv + qq2)
+        vbits = sum(res[p] << p for p in range(m))
+        q2 = sum(res[m + p] << p for p in range(m))
+        assert vbits == sum(1 << p for p in subsets[s]) and q2 == zz ^ vbits
+        S = full ^ vbits
+        qs_ = (zz, q2)
+        values = {}
+        for p in range(m):
+            values[inp["vp"][p][0]] = lm if (vbits >> p) & 1 else 0
+            values[inp["z"][p][0]] = lm if (zz >> p) & 1 else 0
+            values[inp["q2"][p][0]] = lm if (q2 >> p) & 1 else 0
+        for bi, l in enumerate(inp["cw"]):
+            values[l[0]] = lm if (cc >> bi) & 1 else 0
+        for j in (0, 1):
+            for idx, E in enumerate(balls[j]):
+                e = sum(1 << p for p in E)
+                blk = stored[psi(qs_[j] ^ e, m)]
+                for bpos in range(w):
+                    values[inp["ans"][j][idx][bpos][0]] = blk[bpos]
+        get = rc.eval_sliced(values, lm)
+        assert get(out) == coeff[(S, cc)], ("end-to-end", m, w, s, zz, cc)
+    return len(cases) * lanes
+
+
+def fdh_small_case_test():
+    checked = 0
+    for m in (7, 11):
+        fdh_check_layout(m)
+        fdh_check_preprocess(m)
+    for m in (7, 11, 15):
+        for w in (1, 2, 4):
+            c, inp, out, _ = build_fdh_reconstruct(m, w) if m < 15 or w == 1 else (None, None, None, None)
+            if c is not None:
+                assert c.size([out]) == fdh_GR(m, w), ("GR", m, w, c.size([out]), fdh_GR(m, w))
+    for m in (7, 11):
+        checked += fdh_check_masks(m)
+    checked += fdh_check_end_to_end(7, 2)
+    checked += fdh_check_end_to_end(11, 2, samples=300)
+    checked += fdh_check_end_to_end(15, 1, samples=40)
+    # thermometer closed form against the built thermometer, for every m <= 40 and every window, including the
+    # windows [tau - r_j, tau + r_j] of the listed points (m = 23, 27, 31)
+    for m in range(3, 41):
+        for klo in range(1, m + 1):
+            for khi in range(klo, m + 1):
+                assert therm_closed(m, klo, khi) == therm_count(m, klo, khi), ("therm", m, klo, khi)
+    # tree closed form against a direct enumeration of the nodes of ball(m, r) for small m
+    for m in range(3, 16):
+        for r in range(1, (m + 1) // 2 + 1):
+            direct = sum(2 * (2 * min(r - len(E), m - 1 - E[-1]) + 1) for E in ball(m, r)[1:])
+            assert direct == tree_count(m, r), ("tree", m, r)
+    return checked
+
+# =====================================================================================================================
+# Part D. Native points, nominated direct sums and the Yukon entrypoint (proof.md section 6).
+# =====================================================================================================================
+FDH_MS = [23, 27, 31]
+QPARAMS = [(m, (m - 1) // 2) for m in FDH_MS]       # query instances (m, D') built by Part A
+
+
+def split_best_b(n0):
+    best = None
+    for b in range(1, n0.bit_length()):
+        if (1 << b) < n0:
+            g = split_GR(n0, b)
+            if best is None or g < best[0]:
+                best = (g, b)
+    return best[1]
+
+
+def split_point(n0, b=None, w=W):
+    if b is None:
+        b = split_best_b(n0)
+    servers = []
+    for hh in ((n0 + 1) // 2, n0 // 2):
+        R = -(-hh // w)
+        servers.append(dict(S=hh, R=R, B=R, U=hh, GA=0, GP=0, Cq=0, Ca=hh))
+    return dict(family="split-download", variant="split-download-SA", params=dict(n0=n0, b=b),
+                n0=n0, servers=servers, GQ=0, GR=split_GR(n0, b), kc="perfect", kp="perfect")
+
+
+N13 = 10 ** 13
+# Nominated direct sums at n = 10^13: (FDH instance m, copies a); the second part is one copy of the split-download
+# point with n0 = n - a * n0(FDH m), so that a * n0_X + n0_Y = n exactly.
+NOMS13 = [(31, 1), (27, 8), (23, 52), (23, 43)]
+
+
+def _fdh_n0(m):
+    return W * comb(m, (m + 1) // 2)
+
+
+def point_id(p):
+    if p["family"] == "fd-half":
+        return "fdh%d" % p["params"]["m"]
+    return "split_%d" % p["n0"]
+
+
+def native_points():
+    pts = [fdh_point(m) for m in FDH_MS]
+    for m, a in NOMS13:
+        pts.append(split_point(N13 - a * _fdh_n0(m)))
+    return pts
+
+
+def nominations():
+    return [{"n": str(N13), "X": "fdh%d" % m, "a": str(a), "Y": "split_%d" % (N13 - a * _fdh_n0(m)), "b": "1"}
+            for m, a in NOMS13]
+
+
+def small_case_test():
+    checked = query_small_case_test()
+    checked += split_small_case_test()
+    checked += fdh_small_case_test()
+    return checked
+
+
+def _pt_json(p):
+    s1, s2 = p["servers"]
+    f = ("S", "R", "B", "U", "GA", "GP", "Cq", "Ca")
+    return {"id": point_id(p), "n0": str(p["n0"]), "s1": [str(s1[k]) for k in f], "s2": [str(s2[k]) for k in f],
+            "gq": str(p["GQ"]), "gr": str(p["GR"]), "kc": "p", "kp": "p"}
+
+
 def _yukon_entrypoint():
     import json as _json, sys as _sys
     raw = _sys.stdin.read().strip()
-    if not raw:
-        for p in native_points():
-            s = p["servers"][0]
-            Wv = W * s["R"] + s["GA"]
-            print(p["params"], "n0=%.3g" % p["n0"], "W=%.4g" % Wv, "S=%.4g" % s["S"],
-                  "C=%.4g" % (s["Cq"] + s["Ca"]), "L=%.4g" % (p["GQ"] + p["GR"]),
-                  "P=%.4g" % (s["S"] + s["GP"]))
-        return
-    req = _json.loads(raw)
+    req = _json.loads(raw) if raw else {"mode": "size", "k": 13}
     mode = req.get("mode")
     if mode == "small_case_test":
+        part = req.get("part", "all")
         checked = small_case_test()
-        out = {"mode": "small_case_test", "passed": True, "checked": checked}
-        bcr = globals().get("branch_coverage_report")
-        if callable(bcr):
-            rows = bcr()
-            out["branches_covered"] = all(r["exhaustive_firings"] > 0 for r in rows if r["params_firings"] > 0)
-            out["branch_coverage"] = rows
-        print(_json.dumps(out))
+        print(_json.dumps({"mode": "small_case_test", "passed": True, "checked": checked}))
     elif mode == "size":
         k = int(req["k"])
-        pts = native_points()
-        out = []
-        for p in pts:
-            s1, s2 = p["servers"][0], p["servers"][1]
-            out.append({
-                "id": f"m{p['params']['m']}D{p['params']['D']}",
-                "n0": str(p["n0"]),
-                "s1": [str(s1[f]) for f in ("S", "R", "B", "U", "GA", "GP", "Cq", "Ca")],
-                "s2": [str(s2[f]) for f in ("S", "R", "B", "U", "GA", "GP", "Cq", "Ca")],
-                "gq": str(p["GQ"]), "gr": str(p["GR"]),
-                "kc": "p" if p["kc"] == "perfect" else str(p["kc"]),
-                "kp": "p" if p["kp"] == "perfect" else str(p["kp"]),
-            })
-        print(_json.dumps({"mode": "size", "k": k, "count": len(out), "pts": out}))
+        pts = [_pt_json(p) for p in native_points()]
+        noms = nominations() if k == 13 else []
+        print(_json.dumps({"mode": "size", "k": k, "count": len(pts), "pts": pts, "noms": noms}))
     else:
-        raise ValueError(f"unknown mode: {mode}")
+        raise ValueError("unknown mode: %r" % (mode,))
 
 
 if __name__ == "__main__":
